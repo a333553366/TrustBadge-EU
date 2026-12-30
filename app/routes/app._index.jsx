@@ -31,7 +31,7 @@ import {
 import { authenticate } from "../shopify.server";
 
 // =====================================================================
-// VeriLabel — Lightweight EU Compliance (GPSR + Legal Guarantee + GARAN)
+// TrustBadge EU — Lightweight EU Compliance (GPSR + Legal Guarantee + GARAN)
 // Scope: read_products | Storage: currentAppInstallation metafield (json)
 // External requests: ZERO | Buyer PII: ZERO | Business DB tables: ZERO
 // =====================================================================
@@ -156,8 +156,6 @@ const DEFAULT_CONFIG = {
     borderRadius: 10,
   },
 };
-
-// ================= Pure Helpers & Validators =================
 
 const uid = (prefix = "id") =>
   `${prefix}_${Math.random().toString(36).slice(2, 7)}${Date.now().toString(36).slice(-3)}`;
@@ -463,8 +461,6 @@ function arrayMove(arr, from, to) {
   return copy;
 }
 
-// ================= Server Loader & Action =================
-
 export const loader = async ({ request }) => {
   const { admin } = await authenticate.admin(request);
 
@@ -621,8 +617,6 @@ export const action = async ({ request }) => {
   }
 };
 
-// ================= Small UI Primitives =================
-
 function ColorField({ label, value, onChange }) {
   return (
     <TextField
@@ -748,8 +742,6 @@ function StorefrontLivePreview({ cfg }) {
   );
 }
 
-// ================= Main Admin Console =================
-
 export default function EuComplianceConsole() {
   const { ownerId, shopName, data: initialData, catalog } = useLoaderData();
   const actionResult = useActionData();
@@ -762,7 +754,6 @@ export default function EuComplianceConsole() {
   const [tab, setTab] = useState(0);
   const [noticeOpen, setNoticeOpen] = useState(false);
 
-  // UI filters & collapsible state
   const [scanFilter, setScanFilter] = useState("all");
   const [scanQuery, setScanQuery] = useState("");
   const [expandedRuleId, setExpandedRuleId] = useState(initialData.gpsr.rules[0]?.id || "");
@@ -802,7 +793,8 @@ export default function EuComplianceConsole() {
   }, [cfg.gpsr.rules]);
 
   const configuredNoticeLangs = useMemo(
-    () => Object.keys(cfg.warranty.noticeUrls || {}).filter((k) => cfg.warranty.noticeUrls[k]?.trim()),
+    () =>
+      Object.keys(cfg.warranty.noticeUrls || {}).filter((k) => cfg.warranty.noticeUrls[k]?.trim()),
     [cfg.warranty.noticeUrls]
   );
 
@@ -1011,7 +1003,7 @@ export default function EuComplianceConsole() {
 
   return (
     <Page
-      title="VeriLabel: EU GPSR & Warranty"
+      title="TrustBadge EU: EU GPSR & Warranty"
       titleMetadata={
         <InlineStack gap="150">
           {isDirty ? (
@@ -1113,7 +1105,6 @@ export default function EuComplianceConsole() {
         <Card padding="0">
           <Tabs tabs={tabs} selected={tab} onSelect={setTab} fitted>
             <Box padding="400">
-              {/* ================= TAB 0: OVERVIEW & AUDIT ================= */}
               {tab === 0 && (
                 <BlockStack gap="400">
                   <InlineStack align="space-between" blockAlign="center" wrap gap="200">
@@ -1159,7 +1150,6 @@ export default function EuComplianceConsole() {
                 </BlockStack>
               )}
 
-              {/* ================= TAB 1: GPSR OPERATORS & RULES ================= */}
               {tab === 1 && (
                 <BlockStack gap="400">
                   <Box padding="300" background="bg-surface-secondary" borderRadius="200">
@@ -1522,7 +1512,6 @@ export default function EuComplianceConsole() {
                 </BlockStack>
               )}
 
-              {/* ================= TAB 2: WARRANTY & GARAN ================= */}
               {tab === 2 && (
                 <BlockStack gap="400">
                   <Box padding="300" borderWidth="025" borderColor="border" borderRadius="200">
@@ -1782,7 +1771,6 @@ export default function EuComplianceConsole() {
                 </BlockStack>
               )}
 
-              {/* ================= TAB 3: DISPLAY, LIVE PREVIEW & BACKUP ================= */}
               {tab === 3 && (
                 <Layout>
                   <Layout.Section>
@@ -1918,7 +1906,21 @@ export default function EuComplianceConsole() {
                             1. Open <strong>Online Store → Themes → Customize</strong> on a Product template.
                           </Text>
                           <Text as="p" variant="bodySm">
-                            2. Click <strong>Add block → Apps → VeriLabel EU Block</strong> and save.
+                            2. Click <strong>Add block → Apps → TrustBadge EU Block</strong> and save.
+                          </Text>
+                          <Text as="p" variant="bodySm">
+                            Reference:{" "}
+                            <Link url={EC_OFFICIAL_DOCS_URL} target="_blank">
+                              EC Guidelines
+                            </Link>
+                            {" · "}
+                            <Link url={EU_GUARANTEES_LINK} target="_blank">
+                              Guarantees
+                            </Link>
+                            {" · "}
+                            <Link url={EU_DURABILITY_LINK} target="_blank">
+                              Durability
+                            </Link>
                           </Text>
                         </BlockStack>
                       </Card>
