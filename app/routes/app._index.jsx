@@ -26,6 +26,7 @@ import {
   ProgressBar,
   DataTable,
   Link,
+  Collapsible,
 } from "@shopify/polaris";
 import { authenticate } from "../shopify.server";
 
@@ -38,8 +39,6 @@ import { authenticate } from "../shopify.server";
 const MAX_OPERATORS = 30;
 const MAX_RULES = 40;
 const MAX_GARAN = 40;
-// Shopify API 2026-04+ caps JSON metafield writes at 128 KB (131,072 bytes UTF-8).
-// Keep a 100 KB soft budget well below the platform ceiling.
 const SAFE_MAX_BYTES = 100000;
 const WARN_BYTES = 80000;
 
@@ -129,9 +128,7 @@ const DEFAULT_CONFIG = {
         warnings: {
           en: "Keep away from small children unless labeled otherwise. Follow care and usage instructions provided with the product.",
         },
-        safetyNotes: {
-          en: "",
-        },
+        safetyNotes: { en: "" },
       },
     ],
   },
@@ -141,18 +138,16 @@ const DEFAULT_CONFIG = {
     noticeLinkText: "Learn about your legal guarantee rights",
     noticeSummary:
       "Goods sold to consumers in the EU are generally covered by a minimum 2-year legal guarantee of conformity against defects at no extra cost (national rules may vary).",
-    noticeUrls: {
-      en: "",
-    },
+    noticeUrls: { en: "" },
     garanEnabled: true,
-    garanDisplayMode: "nested", // nested | full
+    garanDisplayMode: "nested",
     garanHeading: "Commercial Guarantee of Durability (GARAN)",
     garanLinkText: "Official EU durability guarantee info",
     garanItems: [],
   },
   display: {
     euOnly: false,
-    layoutStyle: "accordion", // accordion | card | compact
+    layoutStyle: "accordion",
     bgColor: "#ffffff",
     textColor: "#0f172a",
     mutedColor: "#475569",
@@ -263,9 +258,7 @@ function sanitizeLangMap(raw, maxLen = 500, dropEmpty = false) {
     const code = String(k || "").toLowerCase().trim();
     if (VALID_LANGS.has(code) && typeof v === "string") {
       const trimmed = v.slice(0, maxLen);
-      if (!dropEmpty || trimmed.trim().length > 0) {
-        out[code] = trimmed;
-      }
+      if (!dropEmpty || trimmed.trim().length > 0) out[code] = trimmed;
     }
   });
   return out;
@@ -423,12 +416,8 @@ function evaluateProductReadiness(product, config, requiredLangs) {
       if (!isValidElectronicAddress(mfr.electronicAddress)) {
         issues.push("Invalid manufacturer email/URL");
       }
-      if (isSamplePlaceholder(mfr)) {
-        issues.push("Replace sample manufacturer");
-      }
-      if (mfr.isEU === false && !rp) {
-        issues.push("Non-EU manufacturer needs EU RP");
-      }
+      if (isSamplePlaceholder(mfr)) issues.push("Replace sample manufacturer");
+      if (mfr.isEU === false && !rp) issues.push("Non-EU manufacturer needs EU RP");
     }
 
     if (rp) {
@@ -438,9 +427,7 @@ function evaluateProductReadiness(product, config, requiredLangs) {
       if (!isValidElectronicAddress(rp.electronicAddress)) {
         issues.push("Invalid EU RP email/URL");
       }
-      if (isSamplePlaceholder(rp)) {
-        issues.push("Replace sample EU RP");
-      }
+      if (isSamplePlaceholder(rp)) issues.push("Replace sample EU RP");
     }
 
     const langsToCheck = requiredLangs.length > 0 ? requiredLangs : ["en"];
@@ -462,9 +449,7 @@ function evaluateProductReadiness(product, config, requiredLangs) {
     if (!matchedGaran.brand?.trim() || !matchedGaran.model?.trim()) {
       issues.push("GARAN missing brand/model");
     }
-    if (!matchedGaran.eligibilityConfirmed) {
-      issues.push("GARAN eligibility unchecked");
-    }
+    if (!matchedGaran.eligibilityConfirmed) issues.push("GARAN eligibility unchecked");
   }
 
   return { rule, matchedGaran, issues, ready: issues.length === 0 };
@@ -591,7 +576,7 @@ export const action = async ({ request }) => {
   if (bytes > SAFE_MAX_BYTES) {
     return {
       saved: false,
-      message: `Configuration is ${(bytes / 1024).toFixed(1)} KB, exceeding the safe 100 KB budget (Shopify JSON metafield cap is 128 KB). Remove unused language texts or rules.`,
+      message: `Configuration is ${(bytes / 1024).toFixed(1)} KB, exceeding the safe 100 KB budget (Shopify JSON metafield cap is 128 KB).`,
     };
   }
 
@@ -600,13 +585,8 @@ export const action = async ({ request }) => {
       `#graphql
       mutation SaveEuTrustConfig($metafields: [MetafieldsSetInput!]!) {
         metafieldsSet(metafields: $metafields) {
-          metafields {
-            id
-          }
-          userErrors {
-            field
-            message
-          }
+          metafields { id }
+          userErrors { field message }
         }
       }`,
       {
@@ -628,12 +608,11 @@ export const action = async ({ request }) => {
       return { saved: false, message: out.errors[0].message || "GraphQL error while saving." };
     }
     const errs = out?.data?.metafieldsSet?.userErrors || [];
-    if (errs.length > 0) {
-      return { saved: false, message: errs[0].message };
-    }
+    if (errs.length > 0) return { saved: false, message: errs[0].message };
+
     return {
       saved: true,
-      message: "Published! Refresh your storefront product page to see the updated EU compliance block.",
+      message: "Published! Refresh your storefront product page to see the updated block.",
       savedPayload: clean,
     };
   } catch (err) {
@@ -672,6 +651,103 @@ function ColorField({ label, value, onChange }) {
   );
 }
 
+function StorefrontLivePreview({ cfg }) {
+  const d = cfg.display;
+  const sampleMfr = cfg.gpsr.operators.find((o) => o.role === "manufacturer");
+  const sampleWarning =
+    cfg.gpsr.rules[0]?.warnings?.en ||
+    "Follow care and usage instructions provided with the product.";
+
+  return (
+    <div
+      style={{
+        background: d.bgColor,
+        color: d.textColor,
+        border: `1px solid ${d.borderColor}`,
+        borderRadius: `${d.borderRadius}px`,
+        overflow: "hidden",
+        fontSize: "13px",
+        lineHeight: 1.5,
+      }}
+    >
+      {d.layoutStyle === "accordion" && (
+        <div
+          style={{
+            padding: "11px 14px",
+            fontWeight: 600,
+            borderBottom: `1px solid ${d.borderColor}`,
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+          }}
+        >
+          <span>{cfg.gpsr.heading || "Product Safety Information (GPSR)"}</span>
+          <span style={{ color: d.accentColor, fontSize: "16px", lineHeight: 1 }}>−</span>
+        </div>
+      )}
+      <div
+        style={{
+          padding: d.layoutStyle === "compact" ? "10px 12px" : "12px 14px",
+          display: "grid",
+          gap: "10px",
+        }}
+      >
+        {cfg.gpsr.enabled && (
+          <div>
+            <div style={{ fontWeight: 600, marginBottom: "4px" }}>
+              {cfg.gpsr.heading || "Product Safety Information (GPSR)"}
+            </div>
+            <div
+              style={{
+                padding: "8px 10px",
+                border: `1px solid ${d.borderColor}`,
+                borderRadius: `${Math.max(0, Math.round(d.borderRadius * 0.6))}px`,
+              }}
+            >
+              <div
+                style={{
+                  fontSize: "10px",
+                  fontWeight: 700,
+                  textTransform: "uppercase",
+                  color: d.accentColor,
+                  letterSpacing: "0.04em",
+                }}
+              >
+                Manufacturer
+              </div>
+              <div style={{ fontWeight: 600 }}>
+                {sampleMfr?.name || "Example Manufacturer GmbH"}
+              </div>
+              <div style={{ color: d.mutedColor, fontSize: "12px" }}>
+                {sampleMfr?.postalAddress || "Berlin, Germany"}
+              </div>
+              <div style={{ color: d.accentColor, textDecoration: "underline", fontSize: "12px" }}>
+                {sampleMfr?.electronicAddress || "safety@example.com"}
+              </div>
+            </div>
+            <div style={{ color: d.mutedColor, fontSize: "12px", marginTop: "6px" }}>
+              <strong>Safety warning:</strong> {sampleWarning}
+            </div>
+          </div>
+        )}
+        {cfg.warranty.noticeEnabled && (
+          <div style={{ borderTop: `1px solid ${d.borderColor}`, paddingTop: "8px" }}>
+            <div style={{ fontWeight: 600 }}>
+              {cfg.warranty.noticeHeading || "EU Legal Guarantee (2 Years)"}
+            </div>
+            <div style={{ color: d.mutedColor, fontSize: "12px" }}>
+              {cfg.warranty.noticeSummary}
+            </div>
+            <span style={{ color: d.accentColor, textDecoration: "underline", fontSize: "12px" }}>
+              {cfg.warranty.noticeLinkText || "Learn about your legal guarantee rights"}
+            </span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // ================= Main Admin Console =================
 
 export default function EuComplianceConsole() {
@@ -686,7 +762,10 @@ export default function EuComplianceConsole() {
   const [tab, setTab] = useState(0);
   const [noticeOpen, setNoticeOpen] = useState(false);
 
-  const [scanFilter, setScanFilter] = useState("all"); // all | issues
+  // UI filters & collapsible state
+  const [scanFilter, setScanFilter] = useState("all");
+  const [scanQuery, setScanQuery] = useState("");
+  const [expandedRuleId, setExpandedRuleId] = useState(initialData.gpsr.rules[0]?.id || "");
   const [langPick, setLangPick] = useState("en");
   const [copyTargetLang, setCopyTargetLang] = useState("de");
   const [noticeLangPick, setNoticeLangPick] = useState("en");
@@ -722,6 +801,11 @@ export default function EuComplianceConsole() {
     return Array.from(s);
   }, [cfg.gpsr.rules]);
 
+  const configuredNoticeLangs = useMemo(
+    () => Object.keys(cfg.warranty.noticeUrls || {}).filter((k) => cfg.warranty.noticeUrls[k]?.trim()),
+    [cfg.warranty.noticeUrls]
+  );
+
   const scanResults = useMemo(
     () =>
       catalog.products.map((p) => ({
@@ -736,8 +820,18 @@ export default function EuComplianceConsole() {
   const score =
     scanResults.length > 0 ? Math.round((readyCount / scanResults.length) * 100) : 100;
 
-  const filteredScan =
-    scanFilter === "issues" ? scanResults.filter((r) => !r.ready) : scanResults;
+  const filteredScan = useMemo(() => {
+    const q = scanQuery.trim().toLowerCase();
+    return scanResults.filter((r) => {
+      if (scanFilter === "issues" && r.ready) return false;
+      if (!q) return true;
+      return (
+        r.product.title.toLowerCase().includes(q) ||
+        r.product.handle.toLowerCase().includes(q) ||
+        (r.rule?.name || "").toLowerCase().includes(q)
+      );
+    });
+  }, [scanResults, scanFilter, scanQuery]);
 
   const handleExportAuditCsv = () => {
     const header = [
@@ -769,8 +863,7 @@ export default function EuComplianceConsole() {
     URL.revokeObjectURL(url);
   };
 
-  const updateGpsr = (patch) =>
-    setCfg((c) => ({ ...c, gpsr: { ...c.gpsr, ...patch } }));
+  const updateGpsr = (patch) => setCfg((c) => ({ ...c, gpsr: { ...c.gpsr, ...patch } }));
   const updateWarranty = (patch) =>
     setCfg((c) => ({ ...c, warranty: { ...c.warranty, ...patch } }));
   const updateDisplay = (patch) =>
@@ -811,8 +904,9 @@ export default function EuComplianceConsole() {
     if (cfg.gpsr.rules.length >= MAX_RULES) return;
     const firstMfr = cfg.gpsr.operators.find((o) => o.role === "manufacturer")?.id || "";
     const firstRp = cfg.gpsr.operators.find((o) => o.role === "rp")?.id || "";
+    const newId = uid("rule");
     const next = {
-      id: uid("rule"),
+      id: newId,
       name: `Rule ${cfg.gpsr.rules.length + 1}`,
       matchType: "collection",
       matchValue: catalog.collections[0]?.handle || "",
@@ -822,6 +916,7 @@ export default function EuComplianceConsole() {
       safetyNotes: { en: "" },
     };
     updateGpsr({ rules: [next, ...cfg.gpsr.rules] });
+    setExpandedRuleId(newId);
   };
 
   const updateRule = (id, updater) => {
@@ -833,17 +928,11 @@ export default function EuComplianceConsole() {
   };
 
   const copyRuleLangToTarget = (ruleId) => {
-    if (!copyTargetLang || copyTargetLang === langPick) return;
+    const target = copyTargetLang === langPick ? "de" : copyTargetLang;
     updateRule(ruleId, (cur) => ({
       ...cur,
-      warnings: {
-        ...(cur.warnings || {}),
-        [copyTargetLang]: cur.warnings?.[langPick] || "",
-      },
-      safetyNotes: {
-        ...(cur.safetyNotes || {}),
-        [copyTargetLang]: cur.safetyNotes?.[langPick] || "",
-      },
+      warnings: { ...(cur.warnings || {}), [target]: cur.warnings?.[langPick] || "" },
+      safetyNotes: { ...(cur.safetyNotes || {}), [target]: cur.safetyNotes?.[langPick] || "" },
     }));
   };
 
@@ -884,15 +973,32 @@ export default function EuComplianceConsole() {
 
   const tabs = [
     { id: "overview", content: `Overview (${score}%)`, panelID: "tab-overview" },
-    { id: "gpsr", content: "GPSR Safety", panelID: "tab-gpsr" },
-    { id: "warranty", content: "Warranty & GARAN", panelID: "tab-warranty" },
-    { id: "display", content: "Display & Setup", panelID: "tab-display" },
+    { id: "gpsr", content: `GPSR Safety (${cfg.gpsr.rules.length})`, panelID: "tab-gpsr" },
+    {
+      id: "warranty",
+      content: `Warranty & GARAN (${cfg.warranty.garanItems.length})`,
+      panelID: "tab-warranty",
+    },
+    { id: "display", content: "Display & Preview", panelID: "tab-display" },
   ];
 
   const tableRows = filteredScan.slice(0, 50).map((r) => [
-    r.product.title,
-    r.rule ? r.rule.name : "—",
-    r.matchedGaran ? `${r.matchedGaran.years}y` : "—",
+    <BlockStack key={`${r.product.id}_t`} gap="050">
+      <Text as="span" variant="bodyMd" fontWeight="semibold">
+        {r.product.title}
+      </Text>
+      <Text as="span" variant="bodySm" tone="subdued">
+        /{r.product.handle}
+      </Text>
+    </BlockStack>,
+    r.rule ? <Badge key={`${r.product.id}_r`}>{r.rule.name}</Badge> : "—",
+    r.matchedGaran ? (
+      <Badge key={`${r.product.id}_g`} tone="info">
+        {`${r.matchedGaran.years}y`}
+      </Badge>
+    ) : (
+      "—"
+    ),
     r.ready ? (
       <Badge key={`${r.product.id}_ok`} tone="success">Ready</Badge>
     ) : (
@@ -907,9 +1013,18 @@ export default function EuComplianceConsole() {
     <Page
       title="VeriLabel: EU GPSR & Warranty"
       titleMetadata={
-        isDirty ? <Badge tone="attention">Unsaved</Badge> : <Badge tone="success">Published</Badge>
+        <InlineStack gap="150">
+          {isDirty ? (
+            <Badge tone="attention">Unsaved changes</Badge>
+          ) : (
+            <Badge tone="success">Published</Badge>
+          )}
+          <Badge tone={cfg.display.euOnly ? "info" : undefined}>
+            {cfg.display.euOnly ? "EU-27 Only" : "Global View"}
+          </Badge>
+        </InlineStack>
       }
-      subtitle="Lightweight GPSR (EU 2023/988), Legal Guarantee Notice & GARAN label (EU 2025/1960) helper. Zero customer PII."
+      subtitle="Lightweight GPSR (EU 2023/988), Legal Guarantee Notice & GARAN label (EU 2025/1960). Zero customer PII."
       primaryAction={{
         content: saving ? "Publishing..." : "Save & Publish",
         onAction: handleSave,
@@ -932,20 +1047,68 @@ export default function EuComplianceConsole() {
         {bytes > WARN_BYTES && bytes <= SAFE_MAX_BYTES && (
           <Banner tone="warning" title="Approaching metafield size budget">
             <Text as="p" variant="bodySm">
-              Current config is {(bytes / 1024).toFixed(1)} KB of the 100 KB safe budget (128 KB Shopify hard cap). Empty language fields are stripped on publish.
+              Current config is {(bytes / 1024).toFixed(1)} KB of the 100 KB safe budget (128 KB Shopify cap).
             </Text>
           </Banner>
         )}
 
-        <Banner tone="info" title="Informational display tool — not legal advice">
-          <Text as="p" variant="bodySm">
-            VeriLabel helps merchants display product safety details and EU warranty notices on storefronts. It does not guarantee regulatory compliance, replace legal counsel, or act as an EU Responsible Person. Official notice and GARAN artwork must remain unmodified per{" "}
-            <Link url={EC_OFFICIAL_DOCS_URL} target="_blank">
-              European Commission guidelines
-            </Link>
-            .
-          </Text>
-        </Banner>
+        <InlineGrid columns={{ xs: 1, sm: 3 }} gap="300">
+          <Card>
+            <BlockStack gap="200">
+              <InlineStack align="space-between" blockAlign="center">
+                <Text as="h3" variant="headingSm" tone="subdued">Catalog Readiness</Text>
+                <Badge tone={score === 100 ? "success" : "attention"}>{`${score}%`}</Badge>
+              </InlineStack>
+              <Text as="p" variant="headingXl">{`${readyCount} / ${scanResults.length}`}</Text>
+              <ProgressBar progress={score} tone={score === 100 ? "success" : "primary"} size="small" />
+              <Text as="p" variant="bodySm" tone="subdued">
+                First 50 products · {issueCount} need attention
+              </Text>
+            </BlockStack>
+          </Card>
+
+          <Card>
+            <BlockStack gap="200">
+              <Text as="h3" variant="headingSm" tone="subdued">Active Compliance Modules</Text>
+              <InlineStack gap="150" wrap>
+                <Badge tone={cfg.gpsr.enabled ? "success" : undefined}>
+                  {cfg.gpsr.enabled ? "GPSR On" : "GPSR Off"}
+                </Badge>
+                <Badge tone={cfg.warranty.noticeEnabled ? "success" : undefined}>
+                  {cfg.warranty.noticeEnabled ? "2Y Notice On" : "2Y Notice Off"}
+                </Badge>
+                <Badge tone={cfg.warranty.garanEnabled ? "info" : undefined}>
+                  {`GARAN (${cfg.warranty.garanItems.filter((g) => g.enabled).length})`}
+                </Badge>
+              </InlineStack>
+              <Text as="p" variant="bodySm" tone="subdued">
+                Active languages: {activeLangs.map((l) => l.toUpperCase()).join(", ")}
+              </Text>
+            </BlockStack>
+          </Card>
+
+          <Card>
+            <BlockStack gap="200">
+              <InlineStack align="space-between" blockAlign="center">
+                <Text as="h3" variant="headingSm" tone="subdued">Storage Budget</Text>
+                <Badge tone={bytes > SAFE_MAX_BYTES * 0.85 ? "critical" : "info"}>
+                  {`${(bytes / 1024).toFixed(1)} KB`}
+                </Badge>
+              </InlineStack>
+              <Text as="p" variant="headingXl">
+                {`${Math.min(100, Math.round((bytes / SAFE_MAX_BYTES) * 100))}%`}
+              </Text>
+              <ProgressBar
+                progress={Math.min(100, Math.round((bytes / SAFE_MAX_BYTES) * 100))}
+                size="small"
+                tone={bytes > SAFE_MAX_BYTES * 0.85 ? "critical" : "primary"}
+              />
+              <Text as="p" variant="bodySm" tone="subdued">
+                App metafield (safe limit 100 / 128 KB max)
+              </Text>
+            </BlockStack>
+          </Card>
+        </InlineGrid>
 
         <Card padding="0">
           <Tabs tabs={tabs} selected={tab} onSelect={setTab} fitted>
@@ -953,60 +1116,19 @@ export default function EuComplianceConsole() {
               {/* ================= TAB 0: OVERVIEW & AUDIT ================= */}
               {tab === 0 && (
                 <BlockStack gap="400">
-                  <InlineGrid columns={{ xs: 1, sm: 3 }} gap="300">
-                    <Card>
-                      <BlockStack gap="200">
-                        <Text as="h3" variant="headingSm">Catalog Readiness (first 50)</Text>
-                        <Text as="p" variant="headingLg">{score}%</Text>
-                        <ProgressBar
-                          progress={score}
-                          tone={score === 100 ? "success" : "primary"}
-                          size="small"
-                        />
-                        <Text as="p" variant="bodySm" tone="subdued">
-                          {readyCount} ready · {issueCount} need attention
-                        </Text>
-                      </BlockStack>
-                    </Card>
-                    <Card>
-                      <BlockStack gap="200">
-                        <Text as="h3" variant="headingSm">Active Modules</Text>
-                        <InlineStack gap="150" wrap>
-                          <Badge tone={cfg.gpsr.enabled ? "success" : undefined}>
-                            {cfg.gpsr.enabled ? "GPSR On" : "GPSR Off"}
-                          </Badge>
-                          <Badge tone={cfg.warranty.noticeEnabled ? "success" : undefined}>
-                            {cfg.warranty.noticeEnabled ? "2Y Notice On" : "2Y Notice Off"}
-                          </Badge>
-                          <Badge tone={cfg.warranty.garanEnabled ? "info" : undefined}>
-                            {`GARAN (${cfg.warranty.garanItems.filter((g) => g.enabled).length})`}
-                          </Badge>
-                        </InlineStack>
-                        <Text as="p" variant="bodySm" tone="subdued">
-                          Languages checked: {activeLangs.map((l) => l.toUpperCase()).join(", ")}
-                        </Text>
-                      </BlockStack>
-                    </Card>
-                    <Card>
-                      <BlockStack gap="200">
-                        <Text as="h3" variant="headingSm">Storage Budget</Text>
-                        <Text as="p" variant="headingLg">
-                          {(bytes / 1024).toFixed(1)} KB
-                        </Text>
-                        <ProgressBar
-                          progress={Math.min(100, Math.round((bytes / SAFE_MAX_BYTES) * 100))}
-                          size="small"
-                          tone={bytes > SAFE_MAX_BYTES * 0.85 ? "critical" : "primary"}
-                        />
-                        <Text as="p" variant="bodySm" tone="subdued">
-                          App metafield (safe limit 100 / 128 KB max)
-                        </Text>
-                      </BlockStack>
-                    </Card>
-                  </InlineGrid>
-
-                  <InlineStack align="space-between" blockAlign="center" wrap>
-                    <Text as="h2" variant="headingMd">Product Readiness Checklist</Text>
+                  <InlineStack align="space-between" blockAlign="center" wrap gap="200">
+                    <div style={{ minWidth: "260px", flex: 1 }}>
+                      <TextField
+                        label="Search products or rules"
+                        labelHidden
+                        placeholder="Search by product title, handle, or rule name..."
+                        value={scanQuery}
+                        onChange={setScanQuery}
+                        clearButton
+                        onClearButtonClick={() => setScanQuery("")}
+                        autoComplete="off"
+                      />
+                    </div>
                     <ButtonGroup variant="segmented">
                       <Button
                         size="slim"
@@ -1026,7 +1148,7 @@ export default function EuComplianceConsole() {
                   </InlineStack>
 
                   {tableRows.length === 0 ? (
-                    <Banner tone="success" title="No issues found in your first 50 products" />
+                    <Banner tone="success" title="No matching products found" />
                   ) : (
                     <DataTable
                       columnContentTypes={["text", "text", "text", "text", "text"]}
@@ -1040,28 +1162,30 @@ export default function EuComplianceConsole() {
               {/* ================= TAB 1: GPSR OPERATORS & RULES ================= */}
               {tab === 1 && (
                 <BlockStack gap="400">
-                  <InlineGrid columns={{ xs: 1, sm: 2 }} gap="300">
-                    <TextField
-                      label="Storefront GPSR section heading"
-                      value={cfg.gpsr.heading}
-                      onChange={(v) => updateGpsr({ heading: v })}
-                      autoComplete="off"
-                    />
-                    <Box paddingBlockStart="600">
-                      <InlineStack gap="400" wrap>
-                        <Checkbox
-                          label="Enable GPSR block"
-                          checked={cfg.gpsr.enabled}
-                          onChange={(v) => updateGpsr({ enabled: v })}
-                        />
-                        <Checkbox
-                          label="Auto-show SKU, barcode & type"
-                          checked={cfg.gpsr.showProductId}
-                          onChange={(v) => updateGpsr({ showProductId: v })}
-                        />
-                      </InlineStack>
-                    </Box>
-                  </InlineGrid>
+                  <Box padding="300" background="bg-surface-secondary" borderRadius="200">
+                    <InlineGrid columns={{ xs: 1, sm: 2 }} gap="300">
+                      <TextField
+                        label="Storefront GPSR section heading"
+                        value={cfg.gpsr.heading}
+                        onChange={(v) => updateGpsr({ heading: v })}
+                        autoComplete="off"
+                      />
+                      <Box paddingBlockStart="600">
+                        <InlineStack gap="400" wrap>
+                          <Checkbox
+                            label="Enable GPSR block"
+                            checked={cfg.gpsr.enabled}
+                            onChange={(v) => updateGpsr({ enabled: v })}
+                          />
+                          <Checkbox
+                            label="Auto-show SKU, barcode & type"
+                            checked={cfg.gpsr.showProductId}
+                            onChange={(v) => updateGpsr({ showProductId: v })}
+                          />
+                        </InlineStack>
+                      </Box>
+                    </InlineGrid>
+                  </Box>
 
                   <Divider />
 
@@ -1087,54 +1211,55 @@ export default function EuComplianceConsole() {
                     </InlineStack>
                   </InlineStack>
 
-                  {cfg.gpsr.operators.map((op) => {
-                    const emailOk = isValidElectronicAddress(op.electronicAddress);
-                    const isSample = isSamplePlaceholder(op);
-                    return (
-                      <Box
-                        key={op.id}
-                        padding="300"
-                        background="bg-surface-secondary"
-                        borderRadius="200"
-                      >
-                        <BlockStack gap="200">
-                          <InlineStack align="space-between" blockAlign="center" wrap>
-                            <InlineStack gap="200" blockAlign="center">
-                              <Badge tone={op.role === "rp" ? "info" : "success"}>
-                                {op.role === "rp" ? "EU RP / Importer" : "Manufacturer"}
-                              </Badge>
-                              {isSample && <Badge tone="warning">Sample — replace</Badge>}
+                  <InlineGrid columns={{ xs: 1, lg: 2 }} gap="300">
+                    {cfg.gpsr.operators.map((op) => {
+                      const emailOk = isValidElectronicAddress(op.electronicAddress);
+                      const isSample = isSamplePlaceholder(op);
+                      return (
+                        <Box
+                          key={op.id}
+                          padding="300"
+                          borderWidth="025"
+                          borderColor="border"
+                          borderRadius="200"
+                        >
+                          <BlockStack gap="200">
+                            <InlineStack align="space-between" blockAlign="center" wrap>
+                              <InlineStack gap="150" blockAlign="center">
+                                <Badge tone={op.role === "rp" ? "info" : "success"}>
+                                  {op.role === "rp" ? "EU RP / Importer" : "Manufacturer"}
+                                </Badge>
+                                {isSample && <Badge tone="warning">Sample</Badge>}
+                              </InlineStack>
+                              <Button
+                                size="slim"
+                                variant="plain"
+                                tone="critical"
+                                onClick={() => deleteOperator(op.id)}
+                              >
+                                Delete
+                              </Button>
                             </InlineStack>
-                            <Button
-                              size="slim"
-                              variant="plain"
-                              tone="critical"
-                              onClick={() => deleteOperator(op.id)}
-                            >
-                              Delete
-                            </Button>
-                          </InlineStack>
-                          <InlineGrid columns={{ xs: 1, sm: 3 }} gap="200">
-                            <Select
-                              label="Role"
-                              options={OPERATOR_ROLE_OPTIONS}
-                              value={op.role}
-                              onChange={(v) => updateOperator(op.id, { role: v })}
-                            />
-                            <TextField
-                              label="Internal nickname"
-                              value={op.label}
-                              onChange={(v) => updateOperator(op.id, { label: v })}
-                              autoComplete="off"
-                            />
+                            <InlineGrid columns={{ xs: 1, sm: 2 }} gap="200">
+                              <Select
+                                label="Role"
+                                options={OPERATOR_ROLE_OPTIONS}
+                                value={op.role}
+                                onChange={(v) => updateOperator(op.id, { role: v })}
+                              />
+                              <TextField
+                                label="Internal nickname"
+                                value={op.label}
+                                onChange={(v) => updateOperator(op.id, { label: v })}
+                                autoComplete="off"
+                              />
+                            </InlineGrid>
                             <TextField
                               label="Legal name / trademark"
                               value={op.name}
                               onChange={(v) => updateOperator(op.id, { name: v })}
                               autoComplete="off"
                             />
-                          </InlineGrid>
-                          <InlineGrid columns={{ xs: 1, sm: 2 }} gap="200">
                             <TextField
                               label="Postal address"
                               placeholder="Street, postal code, city, country"
@@ -1148,33 +1273,39 @@ export default function EuComplianceConsole() {
                               value={op.electronicAddress}
                               error={
                                 op.electronicAddress && !emailOk
-                                  ? "Enter a valid email or direct http(s) contact URL (phone alone is usually insufficient)."
+                                  ? "Enter a valid email or http(s) URL."
                                   : undefined
                               }
                               onChange={(v) => updateOperator(op.id, { electronicAddress: v })}
                               autoComplete="off"
                             />
-                          </InlineGrid>
-                          {op.role === "manufacturer" && (
-                            <Checkbox
-                              label="Established inside the EU (if unchecked, assign an EU Responsible Person in rules)"
-                              checked={op.isEU !== false}
-                              onChange={(v) => updateOperator(op.id, { isEU: v })}
-                            />
-                          )}
-                        </BlockStack>
-                      </Box>
-                    );
-                  })}
+                            {op.role === "manufacturer" && (
+                              <Checkbox
+                                label="Established inside the EU"
+                                checked={op.isEU !== false}
+                                onChange={(v) => updateOperator(op.id, { isEU: v })}
+                              />
+                            )}
+                          </BlockStack>
+                        </Box>
+                      );
+                    })}
+                  </InlineGrid>
 
                   <Divider />
 
-                  <InlineStack align="space-between" blockAlign="center" wrap>
-                    <Text as="h2" variant="headingMd">
-                      Matching Rules ({cfg.gpsr.rules.length}/{MAX_RULES}) — priority: handle → collection → tag → type → default
-                    </Text>
+                  <InlineStack align="space-between" blockAlign="center" wrap gap="200">
+                    <BlockStack gap="050">
+                      <Text as="h2" variant="headingMd">
+                        Matching Rules ({cfg.gpsr.rules.length}/{MAX_RULES})
+                      </Text>
+                      <Text as="p" variant="bodySm" tone="subdued">
+                        Priority order: handle → collection → tag → product_type → default
+                      </Text>
+                    </BlockStack>
                     <Button
                       size="slim"
+                      variant="primary"
                       onClick={addRule}
                       disabled={cfg.gpsr.rules.length >= MAX_RULES}
                     >
@@ -1182,340 +1313,101 @@ export default function EuComplianceConsole() {
                     </Button>
                   </InlineStack>
 
-                  <InlineStack gap="200" blockAlign="center" wrap>
-                    <Text as="span" variant="bodySm" tone="subdued">
-                      Editing warning language:
-                    </Text>
-                    <div style={{ minWidth: "200px" }}>
-                      <Select
-                        label="Warning language"
-                        labelHidden
-                        options={EU_LANG_OPTIONS}
-                        value={langPick}
-                        onChange={setLangPick}
-                      />
-                    </div>
-                    <Text as="span" variant="bodySm" tone="subdued">
-                      Quick copy {langPick.toUpperCase()} to:
-                    </Text>
-                    <div style={{ minWidth: "160px" }}>
-                      <Select
-                        label="Target language"
-                        labelHidden
-                        options={EU_LANG_OPTIONS.filter((o) => o.value !== langPick)}
-                        value={copyTargetLang === langPick ? "de" : copyTargetLang}
-                        onChange={setCopyTargetLang}
-                      />
-                    </div>
-                  </InlineStack>
-
-                  {cfg.gpsr.rules.map((r, ri) => (
-                    <Box
-                      key={r.id}
-                      padding="300"
-                      background="bg-surface-secondary"
-                      borderRadius="200"
-                    >
-                      <BlockStack gap="200">
-                        <InlineStack align="space-between" blockAlign="center" wrap>
-                          <InlineStack gap="150" blockAlign="center">
-                            <Badge>{`#${ri + 1}`}</Badge>
-                            <Text as="span" variant="headingSm">{r.name}</Text>
-                            {r.matchType === "default" && <Badge tone="info">Fallback</Badge>}
-                          </InlineStack>
-                          <InlineStack gap="150" blockAlign="center" wrap>
-                            <Button
-                              size="slim"
-                              onClick={() => copyRuleLangToTarget(r.id)}
-                            >
-                              {`Copy ${langPick.toUpperCase()} → ${(copyTargetLang === langPick ? "de" : copyTargetLang).toUpperCase()}`}
-                            </Button>
-                            <ButtonGroup>
-                              <Button
-                                size="slim"
-                                disabled={ri === 0}
-                                onClick={() =>
-                                  updateGpsr({ rules: arrayMove(cfg.gpsr.rules, ri, ri - 1) })
-                                }
-                              >
-                                ↑
-                              </Button>
-                              <Button
-                                size="slim"
-                                disabled={ri === cfg.gpsr.rules.length - 1}
-                                onClick={() =>
-                                  updateGpsr({ rules: arrayMove(cfg.gpsr.rules, ri, ri + 1) })
-                                }
-                              >
-                                ↓
-                              </Button>
-                            </ButtonGroup>
-                            <Button
-                              size="slim"
-                              variant="plain"
-                              tone="critical"
-                              disabled={cfg.gpsr.rules.length <= 1}
-                              onClick={() =>
-                                updateGpsr({
-                                  rules: cfg.gpsr.rules.filter((x) => x.id !== r.id),
-                                })
-                              }
-                            >
-                              Delete
-                            </Button>
-                          </InlineStack>
-                        </InlineStack>
-
-                        <InlineGrid columns={{ xs: 1, sm: 3 }} gap="200">
-                          <TextField
-                            label="Rule name"
-                            value={r.name}
-                            onChange={(v) => updateRule(r.id, { name: v })}
-                            autoComplete="off"
-                          />
+                  <Box padding="200" background="bg-surface-secondary" borderRadius="200">
+                    <InlineStack gap="300" blockAlign="center" wrap>
+                      <InlineStack gap="150" blockAlign="center">
+                        <Text as="span" variant="bodySm" fontWeight="semibold">
+                          Editing language:
+                        </Text>
+                        <div style={{ minWidth: "180px" }}>
                           <Select
-                            label="Match condition"
-                            options={MATCH_TYPE_OPTIONS}
-                            value={r.matchType}
-                            onChange={(v) =>
-                              updateRule(r.id, {
-                                matchType: v,
-                                matchValue: v === "default" ? "" : r.matchValue,
-                              })
-                            }
+                            label="Warning language"
+                            labelHidden
+                            options={EU_LANG_OPTIONS}
+                            value={langPick}
+                            onChange={setLangPick}
                           />
-                          {r.matchType !== "default" ? (
-                            <TextField
-                              label={
-                                r.matchType === "collection"
-                                  ? "Collection handle"
-                                  : r.matchType === "handle"
-                                  ? "Product handle"
-                                  : r.matchType === "tag"
-                                  ? "Tag"
-                                  : "Product type"
-                              }
-                              value={r.matchValue}
-                              onChange={(v) => updateRule(r.id, { matchValue: v })}
-                              autoComplete="off"
-                            />
-                          ) : (
-                            <Box paddingBlockStart="600">
-                              <Text as="span" variant="bodySm" tone="subdued">
-                                Applies to unmatched products
-                              </Text>
-                            </Box>
-                          )}
-                        </InlineGrid>
-
-                        <InlineGrid columns={{ xs: 1, sm: 2 }} gap="200">
+                        </div>
+                      </InlineStack>
+                      <InlineStack gap="150" blockAlign="center">
+                        <Text as="span" variant="bodySm" tone="subdued">
+                          Quick copy target:
+                        </Text>
+                        <div style={{ minWidth: "160px" }}>
                           <Select
-                            label="Manufacturer"
-                            options={manufacturerOptions}
-                            value={r.manufacturerId}
-                            onChange={(v) => updateRule(r.id, { manufacturerId: v })}
+                            label="Target language"
+                            labelHidden
+                            options={EU_LANG_OPTIONS.filter((o) => o.value !== langPick)}
+                            value={copyTargetLang === langPick ? "de" : copyTargetLang}
+                            onChange={setCopyTargetLang}
                           />
-                          <Select
-                            label="EU Responsible Person (if non-EU manufacturer)"
-                            options={rpOptions}
-                            value={r.rpId}
-                            onChange={(v) => updateRule(r.id, { rpId: v })}
-                          />
-                        </InlineGrid>
+                        </div>
+                      </InlineStack>
+                    </InlineStack>
+                  </Box>
 
-                        <TextField
-                          label={`Safety warnings (${langPick.toUpperCase()})`}
-                          multiline={2}
-                          placeholder="e.g. Choking hazard — small parts. Not suitable for children under 3 years."
-                          value={r.warnings?.[langPick] || ""}
-                          onChange={(v) =>
-                            updateRule(r.id, (cur) => ({
-                              ...cur,
-                              warnings: { ...(cur.warnings || {}), [langPick]: v },
-                            }))
-                          }
-                          autoComplete="off"
-                        />
-                        <TextField
-                          label={`Age / usage / compliance note (${langPick.toUpperCase()}, optional)`}
-                          placeholder="e.g. CE marked · Wash cold before first use"
-                          value={r.safetyNotes?.[langPick] || ""}
-                          onChange={(v) =>
-                            updateRule(r.id, (cur) => ({
-                              ...cur,
-                              safetyNotes: { ...(cur.safetyNotes || {}), [langPick]: v },
-                            }))
-                          }
-                          autoComplete="off"
-                        />
-                      </BlockStack>
-                    </Box>
-                  ))}
-                </BlockStack>
-              )}
-
-              {/* ================= TAB 2: LEGAL GUARANTEE NOTICE & GARAN ================= */}
-              {tab === 2 && (
-                <BlockStack gap="400">
-                  <Text as="h2" variant="headingMd">
-                    1. Harmonised Legal Guarantee Notice (Mandatory for EU B2C goods)
-                  </Text>
-                  <Banner tone="info">
-                    Per Implementing Regulation (EU) 2025/1960 (Annex I), online stores must display the unmodified official{" "}
-                    <strong>colour</strong> notice for the relevant language plus a clickable link to{" "}
-                    <Link url={EU_GUARANTEES_LINK} target="_blank">
-                      europa.eu/youreurope/guarantees
-                    </Link>
-                    . Download the official 24-language files from the{" "}
-                    <Link url={EC_OFFICIAL_DOCS_URL} target="_blank">
-                      European Commission page
-                    </Link>
-                    , upload the needed language files to <strong>Content → Files</strong> in Shopify Admin, and paste the file URL below.
-                  </Banner>
-
-                  <Checkbox
-                    label="Show EU Legal Guarantee Notice on storefront"
-                    checked={cfg.warranty.noticeEnabled}
-                    onChange={(v) => updateWarranty({ noticeEnabled: v })}
-                  />
-
-                  <InlineGrid columns={{ xs: 1, sm: 2 }} gap="300">
-                    <TextField
-                      label="Heading"
-                      value={cfg.warranty.noticeHeading}
-                      onChange={(v) => updateWarranty({ noticeHeading: v })}
-                      autoComplete="off"
-                    />
-                    <TextField
-                      label="Official link text"
-                      value={cfg.warranty.noticeLinkText}
-                      onChange={(v) => updateWarranty({ noticeLinkText: v })}
-                      autoComplete="off"
-                    />
-                  </InlineGrid>
-
-                  <TextField
-                    label="Short pre-contract reminder (shown when no official image URL is set for the active language)"
-                    multiline={2}
-                    value={cfg.warranty.noticeSummary}
-                    onChange={(v) => updateWarranty({ noticeSummary: v })}
-                    autoComplete="off"
-                  />
-
-                  <InlineGrid columns={{ xs: 1, sm: 3 }} gap="200">
-                    <Select
-                      label="Notice language"
-                      options={EU_LANG_OPTIONS}
-                      value={noticeLangPick}
-                      onChange={setNoticeLangPick}
-                    />
-                    <div style={{ gridColumn: "span 2" }}>
-                      <TextField
-                        label={`Official unmodified colour image URL (${noticeLangPick.toUpperCase()})`}
-                        placeholder="https://cdn.shopify.com/s/files/.../eu-legal-notice-en.svg"
-                        helpText="Upload the official Commission colour SVG/PNG/WebP to Shopify Files and paste its URL here."
-                        value={cfg.warranty.noticeUrls?.[noticeLangPick] || ""}
-                        onChange={(v) =>
-                          updateWarranty({
-                            noticeUrls: { ...(cfg.warranty.noticeUrls || {}), [noticeLangPick]: v },
-                          })
-                        }
-                        autoComplete="off"
-                      />
-                    </div>
-                  </InlineGrid>
-
-                  <Divider />
-
-                  <InlineStack align="space-between" blockAlign="center" wrap>
-                    <Text as="h2" variant="headingMd">
-                      2. GARAN Commercial Durability Label (Conditional — only &gt; 2-year free whole-good guarantees)
-                    </Text>
-                    <Button
-                      size="slim"
-                      onClick={addGaranItem}
-                      disabled={cfg.warranty.garanItems.length >= MAX_GARAN}
-                    >
-                      + Add GARAN rule
-                    </Button>
-                  </InlineStack>
-
-                  <Banner tone="warning">
-                    Only enable GARAN for products carrying a voluntary producer guarantee that is <strong>free of charge</strong>, covers the <strong>entire product</strong>, and lasts <strong>more than 2 years</strong>. Under Annex II, only 3 fields vary: duration (whole or half-year using a comma, e.g. <code>2,5</code> or <code>5</code>), brand/trademark, and model identifier. Link destination:{" "}
-                    <Link url={EU_DURABILITY_LINK} target="_blank">
-                      europa.eu/youreurope/commercial-guarantee-durability/index.htm
-                    </Link>
-                    .
-                  </Banner>
-
-                  <InlineGrid columns={{ xs: 1, sm: 3 }} gap="200">
-                    <Box paddingBlockStart="600">
-                      <Checkbox
-                        label="Enable GARAN display"
-                        checked={cfg.warranty.garanEnabled}
-                        onChange={(v) => updateWarranty({ garanEnabled: v })}
-                      />
-                    </Box>
-                    <Select
-                      label="Online display mode"
-                      options={[
-                        { label: "Nested expandable (click/hover reveals full label)", value: "nested" },
-                        { label: "Always show full label inline", value: "full" },
-                      ]}
-                      value={cfg.warranty.garanDisplayMode}
-                      onChange={(v) => updateWarranty({ garanDisplayMode: v })}
-                    />
-                    <TextField
-                      label="GARAN link text"
-                      value={cfg.warranty.garanLinkText}
-                      onChange={(v) => updateWarranty({ garanLinkText: v })}
-                      autoComplete="off"
-                    />
-                  </InlineGrid>
-
-                  {cfg.warranty.garanItems.length === 0 ? (
-                    <Box padding="300" background="bg-surface-secondary" borderRadius="200">
-                      <Text as="p" variant="bodySm" tone="subdued">
-                        No GARAN labels configured yet. Leave empty if none of your products include a free whole-product producer guarantee longer than 2 years.
-                      </Text>
-                    </Box>
-                  ) : (
-                    cfg.warranty.garanItems.map((gi) => {
-                      const durCheck = checkGaranDuration(gi.years);
+                  <BlockStack gap="200">
+                    {cfg.gpsr.rules.map((r, ri) => {
+                      const isOpen = expandedRuleId === r.id;
+                      const filledLangCount = Object.values(r.warnings || {}).filter(
+                        (v) => v && v.trim()
+                      ).length;
                       return (
                         <Box
-                          key={gi.id}
+                          key={r.id}
                           padding="300"
-                          background="bg-surface-secondary"
+                          borderWidth="025"
+                          borderColor={isOpen ? "border-brand" : "border"}
                           borderRadius="200"
                         >
                           <BlockStack gap="200">
-                            <InlineStack align="space-between" blockAlign="center" wrap>
-                              <InlineStack gap="150" blockAlign="center">
-                                <Badge
-                                  tone={
-                                    durCheck.valid && gi.eligibilityConfirmed ? "success" : "attention"
-                                  }
-                                >
-                                  {durCheck.valid ? `${gi.years} Years` : "Check duration"}
+                            <InlineStack align="space-between" blockAlign="center" wrap gap="200">
+                              <InlineStack gap="150" blockAlign="center" wrap>
+                                <Badge>{`#${ri + 1}`}</Badge>
+                                <Text as="span" variant="headingSm">{r.name}</Text>
+                                <Badge tone={r.matchType === "default" ? "info" : undefined}>
+                                  {r.matchType === "default"
+                                    ? "Fallback"
+                                    : `${r.matchType}: ${r.matchValue || "—"}`}
                                 </Badge>
-                                <Text as="span" variant="headingSm">
-                                  {gi.brand || "Untitled"} {gi.model ? `· ${gi.model}` : ""}
-                                </Text>
+                                <Badge tone="success">{`${filledLangCount} lang`}</Badge>
                               </InlineStack>
-                              <InlineStack gap="200" blockAlign="center">
-                                <Checkbox
-                                  label="Enabled"
-                                  checked={gi.enabled}
-                                  onChange={(v) => updateGaranItem(gi.id, { enabled: v })}
-                                />
+
+                              <InlineStack gap="150" blockAlign="center">
+                                <Button
+                                  size="slim"
+                                  onClick={() => setExpandedRuleId(isOpen ? "" : r.id)}
+                                >
+                                  {isOpen ? "Collapse" : "Edit"}
+                                </Button>
+                                <ButtonGroup>
+                                  <Button
+                                    size="slim"
+                                    disabled={ri === 0}
+                                    onClick={() =>
+                                      updateGpsr({ rules: arrayMove(cfg.gpsr.rules, ri, ri - 1) })
+                                    }
+                                  >
+                                    ↑
+                                  </Button>
+                                  <Button
+                                    size="slim"
+                                    disabled={ri === cfg.gpsr.rules.length - 1}
+                                    onClick={() =>
+                                      updateGpsr({ rules: arrayMove(cfg.gpsr.rules, ri, ri + 1) })
+                                    }
+                                  >
+                                    ↓
+                                  </Button>
+                                </ButtonGroup>
                                 <Button
                                   size="slim"
                                   variant="plain"
                                   tone="critical"
+                                  disabled={cfg.gpsr.rules.length <= 1}
                                   onClick={() =>
-                                    updateWarranty({
-                                      garanItems: cfg.warranty.garanItems.filter((x) => x.id !== gi.id),
+                                    updateGpsr({
+                                      rules: cfg.gpsr.rules.filter((x) => x.id !== r.id),
                                     })
                                   }
                                 >
@@ -1524,231 +1416,392 @@ export default function EuComplianceConsole() {
                               </InlineStack>
                             </InlineStack>
 
-                            <InlineGrid columns={{ xs: 1, sm: 3 }} gap="200">
-                              <Select
-                                label="Applies to"
-                                options={MATCH_TYPE_OPTIONS}
-                                value={gi.matchType}
-                                onChange={(v) =>
-                                  updateGaranItem(gi.id, {
-                                    matchType: v,
-                                    matchValue: v === "default" ? "" : gi.matchValue,
-                                  })
-                                }
-                              />
-                              {gi.matchType !== "default" ? (
-                                <TextField
-                                  label="Match value (handle / collection / tag / type)"
-                                  value={gi.matchValue}
-                                  onChange={(v) => updateGaranItem(gi.id, { matchValue: v })}
-                                  autoComplete="off"
-                                />
-                              ) : (
-                                <Box paddingBlockStart="600">
-                                  <Text as="span" variant="bodySm" tone="subdued">
-                                    All products
-                                  </Text>
-                                </Box>
-                              )}
-                              <TextField
-                                label="1. Guarantee duration (years)"
-                                placeholder="3, 5, or 2,5"
-                                value={gi.years}
-                                error={!durCheck.valid ? durCheck.reason : undefined}
-                                onChange={(v) =>
-                                  updateGaranItem(gi.id, { years: normalizeGaranDuration(v) })
-                                }
-                                autoComplete="off"
-                              />
-                            </InlineGrid>
+                            <Collapsible
+                              open={isOpen}
+                              id={`rule-collapse-${r.id}`}
+                              transition={{ duration: "150ms", timingFunction: "ease-in-out" }}
+                            >
+                              <Box paddingBlockStart="200">
+                                <BlockStack gap="200">
+                                  <Divider />
+                                  <InlineGrid columns={{ xs: 1, sm: 3 }} gap="200">
+                                    <TextField
+                                      label="Rule name"
+                                      value={r.name}
+                                      onChange={(v) => updateRule(r.id, { name: v })}
+                                      autoComplete="off"
+                                    />
+                                    <Select
+                                      label="Match condition"
+                                      options={MATCH_TYPE_OPTIONS}
+                                      value={r.matchType}
+                                      onChange={(v) =>
+                                        updateRule(r.id, {
+                                          matchType: v,
+                                          matchValue: v === "default" ? "" : r.matchValue,
+                                        })
+                                      }
+                                    />
+                                    {r.matchType !== "default" ? (
+                                      <TextField
+                                        label={
+                                          r.matchType === "collection"
+                                            ? "Collection handle"
+                                            : r.matchType === "handle"
+                                            ? "Product handle"
+                                            : r.matchType === "tag"
+                                            ? "Tag"
+                                            : "Product type"
+                                        }
+                                        value={r.matchValue}
+                                        onChange={(v) => updateRule(r.id, { matchValue: v })}
+                                        autoComplete="off"
+                                      />
+                                    ) : (
+                                      <Box paddingBlockStart="600">
+                                        <Text as="span" variant="bodySm" tone="subdued">
+                                          Applies to unmatched products
+                                        </Text>
+                                      </Box>
+                                    )}
+                                  </InlineGrid>
 
-                            <InlineGrid columns={{ xs: 1, sm: 3 }} gap="200">
-                              <TextField
-                                label="2. Brand / trademark"
-                                value={gi.brand}
-                                onChange={(v) => updateGaranItem(gi.id, { brand: v })}
-                                autoComplete="off"
-                              />
-                              <TextField
-                                label="3. Model identifier"
-                                value={gi.model}
-                                onChange={(v) => updateGaranItem(gi.id, { model: v })}
-                                autoComplete="off"
-                              />
-                              <TextField
-                                label="Official GARAN colour image URL (optional)"
-                                placeholder="https://cdn.shopify.com/s/files/.../garan.png"
-                                helpText="Export from official EU template (colour, min 95×100 mm if printed)."
-                                value={gi.officialLabelUrl}
-                                onChange={(v) => updateGaranItem(gi.id, { officialLabelUrl: v })}
-                                autoComplete="off"
-                              />
-                            </InlineGrid>
+                                  <InlineGrid columns={{ xs: 1, sm: 2 }} gap="200">
+                                    <Select
+                                      label="Manufacturer"
+                                      options={manufacturerOptions}
+                                      value={r.manufacturerId}
+                                      onChange={(v) => updateRule(r.id, { manufacturerId: v })}
+                                    />
+                                    <Select
+                                      label="EU Responsible Person (if non-EU)"
+                                      options={rpOptions}
+                                      value={r.rpId}
+                                      onChange={(v) => updateRule(r.id, { rpId: v })}
+                                    />
+                                  </InlineGrid>
 
-                            <Checkbox
-                              label="I confirm this producer guarantee is free of charge, covers the entire product, and exceeds 2 years."
-                              checked={gi.eligibilityConfirmed}
-                              onChange={(v) =>
-                                updateGaranItem(gi.id, { eligibilityConfirmed: v })
-                              }
-                            />
+                                  <TextField
+                                    label={`Safety warnings (${langPick.toUpperCase()})`}
+                                    multiline={2}
+                                    placeholder="e.g. Choking hazard — small parts."
+                                    value={r.warnings?.[langPick] || ""}
+                                    onChange={(v) =>
+                                      updateRule(r.id, (cur) => ({
+                                        ...cur,
+                                        warnings: { ...(cur.warnings || {}), [langPick]: v },
+                                      }))
+                                    }
+                                    autoComplete="off"
+                                  />
+                                  <TextField
+                                    label={`Age / usage / compliance note (${langPick.toUpperCase()}, optional)`}
+                                    placeholder="e.g. CE marked · Wash cold before first use"
+                                    value={r.safetyNotes?.[langPick] || ""}
+                                    onChange={(v) =>
+                                      updateRule(r.id, (cur) => ({
+                                        ...cur,
+                                        safetyNotes: { ...(cur.safetyNotes || {}), [langPick]: v },
+                                      }))
+                                    }
+                                    autoComplete="off"
+                                  />
+                                  <InlineStack align="end">
+                                    <Button size="slim" onClick={() => copyRuleLangToTarget(r.id)}>
+                                      {`Copy ${langPick.toUpperCase()} text → ${(copyTargetLang === langPick ? "de" : copyTargetLang).toUpperCase()}`}
+                                    </Button>
+                                  </InlineStack>
+                                </BlockStack>
+                              </Box>
+                            </Collapsible>
                           </BlockStack>
                         </Box>
                       );
-                    })
-                  )}
+                    })}
+                  </BlockStack>
                 </BlockStack>
               )}
 
-              {/* ================= TAB 3: DISPLAY, BACKUP & SETUP ================= */}
-              {tab === 3 && (
+              {/* ================= TAB 2: WARRANTY & GARAN ================= */}
+              {tab === 2 && (
                 <BlockStack gap="400">
-                  <Layout>
-                    <Layout.Section>
-                      <BlockStack gap="400">
-                        <Text as="h2" variant="headingMd">Storefront Display Settings</Text>
-                        <InlineGrid columns={{ xs: 1, sm: 2 }} gap="300">
-                          <Select
-                            label="Layout style"
-                            options={[
-                              { label: "Collapsible accordion (cleanest)", value: "accordion" },
-                              { label: "Always-open bordered card", value: "card" },
-                              { label: "Compact inline strip", value: "compact" },
-                            ]}
-                            value={cfg.display.layoutStyle}
-                            onChange={(v) => updateDisplay({ layoutStyle: v })}
-                          />
-                          <Select
-                            label="Corner radius"
-                            options={[
-                              { label: "Sharp (0px)", value: "0" },
-                              { label: "Subtle (4px)", value: "4" },
-                              { label: "Modern (10px)", value: "10" },
-                              { label: "Rounded (16px)", value: "16" },
-                            ]}
-                            value={String(cfg.display.borderRadius)}
-                            onChange={(v) => updateDisplay({ borderRadius: parseInt(v, 10) })}
-                          />
-                        </InlineGrid>
-
+                  <Box padding="300" borderWidth="025" borderColor="border" borderRadius="200">
+                    <BlockStack gap="300">
+                      <InlineStack align="space-between" blockAlign="center" wrap>
+                        <Text as="h2" variant="headingMd">
+                          1. Harmonised Legal Guarantee Notice
+                        </Text>
                         <Checkbox
-                          label="Restrict display to EU-27 storefronts only (uses Shopify localization.country.iso_code)"
-                          helpText="Keep unchecked during testing/review so visitors outside the EU can inspect the block."
-                          checked={cfg.display.euOnly}
-                          onChange={(v) => updateDisplay({ euOnly: v })}
+                          label="Show on storefront"
+                          checked={cfg.warranty.noticeEnabled}
+                          onChange={(v) => updateWarranty({ noticeEnabled: v })}
                         />
+                      </InlineStack>
 
-                        <InlineGrid columns={{ xs: 1, sm: 3 }} gap="300">
-                          <ColorField
-                            label="Background"
-                            value={cfg.display.bgColor}
-                            onChange={(v) => updateDisplay({ bgColor: v })}
-                          />
-                          <ColorField
-                            label="Text"
-                            value={cfg.display.textColor}
-                            onChange={(v) => updateDisplay({ textColor: v })}
-                          />
-                          <ColorField
-                            label="Muted text"
-                            value={cfg.display.mutedColor}
-                            onChange={(v) => updateDisplay({ mutedColor: v })}
-                          />
-                          <ColorField
-                            label="Border"
-                            value={cfg.display.borderColor}
-                            onChange={(v) => updateDisplay({ borderColor: v })}
-                          />
-                          <ColorField
-                            label="Accent"
-                            value={cfg.display.accentColor}
-                            onChange={(v) => updateDisplay({ accentColor: v })}
-                          />
-                        </InlineGrid>
-
-                        <Divider />
-
-                        <InlineStack align="space-between" blockAlign="center" wrap>
-                          <Text as="h2" variant="headingMd">JSON Backup &amp; Restore</Text>
-                          <Button
-                            size="slim"
-                            onClick={async () => {
-                              try {
-                                await navigator.clipboard.writeText(JSON.stringify(cfg, null, 2));
-                                setBackupMsg({ tone: "success", text: "JSON backup copied." });
-                              } catch {
-                                setImportText(JSON.stringify(cfg, null, 2));
-                                setBackupMsg({
-                                  tone: "warning",
-                                  text: "Copy manually from the box below.",
-                                });
-                              }
-                            }}
-                          >
-                            Copy JSON backup
-                          </Button>
-                        </InlineStack>
-                        {backupMsg && (
-                          <Banner tone={backupMsg.tone} onDismiss={() => setBackupMsg(null)}>
-                            {backupMsg.text}
-                          </Banner>
-                        )}
+                      <InlineGrid columns={{ xs: 1, sm: 2 }} gap="300">
                         <TextField
-                          label="Paste backup JSON"
-                          multiline={4}
-                          monospaced
-                          value={importText}
-                          onChange={setImportText}
+                          label="Heading"
+                          value={cfg.warranty.noticeHeading}
+                          onChange={(v) => updateWarranty({ noticeHeading: v })}
                           autoComplete="off"
                         />
-                        <InlineStack>
-                          <Button
-                            disabled={!importText.trim()}
-                            onClick={() => {
-                              try {
-                                setCfg(sanitizeConfig(JSON.parse(importText)));
-                                setBackupMsg({
-                                  tone: "success",
-                                  text: "Imported! Click Save & Publish to apply.",
-                                });
-                              } catch {
-                                setBackupMsg({ tone: "critical", text: "Invalid JSON format." });
-                              }
-                            }}
-                          >
-                            Validate &amp; Load
-                          </Button>
-                        </InlineStack>
-                      </BlockStack>
-                    </Layout.Section>
+                        <TextField
+                          label="Official link text"
+                          value={cfg.warranty.noticeLinkText}
+                          onChange={(v) => updateWarranty({ noticeLinkText: v })}
+                          autoComplete="off"
+                        />
+                      </InlineGrid>
 
-                    <Layout.Section variant="oneThird">
-                      <Card>
-                        <BlockStack gap="200">
-                          <Text as="h2" variant="headingMd">Add to Your Theme</Text>
-                          <Text as="p" variant="bodySm">
-                            1. Go to <strong>Online Store → Themes → Customize</strong> and switch to a <strong>Product</strong> template.
+                      <TextField
+                        label="Fallback text reminder (when no official image URL is set)"
+                        multiline={2}
+                        value={cfg.warranty.noticeSummary}
+                        onChange={(v) => updateWarranty({ noticeSummary: v })}
+                        autoComplete="off"
+                      />
+
+                      <InlineGrid columns={{ xs: 1, sm: 3 }} gap="200">
+                        <Select
+                          label="Notice language"
+                          options={EU_LANG_OPTIONS}
+                          value={noticeLangPick}
+                          onChange={setNoticeLangPick}
+                        />
+                        <div style={{ gridColumn: "span 2" }}>
+                          <TextField
+                            label={`Official colour image URL (${noticeLangPick.toUpperCase()})`}
+                            placeholder="https://cdn.shopify.com/s/files/.../eu-legal-notice-en.svg"
+                            value={cfg.warranty.noticeUrls?.[noticeLangPick] || ""}
+                            onChange={(v) =>
+                              updateWarranty({
+                                noticeUrls: {
+                                  ...(cfg.warranty.noticeUrls || {}),
+                                  [noticeLangPick]: v,
+                                },
+                              })
+                            }
+                            autoComplete="off"
+                          />
+                        </div>
+                      </InlineGrid>
+
+                      <InlineStack gap="150" wrap blockAlign="center">
+                        <Text as="span" variant="bodySm" tone="subdued">
+                          Configured notice URLs:
+                        </Text>
+                        {configuredNoticeLangs.length === 0 ? (
+                          <Badge>None yet (using text fallback)</Badge>
+                        ) : (
+                          configuredNoticeLangs.map((lg) => (
+                            <Badge key={lg} tone="success">
+                              {lg.toUpperCase()}
+                            </Badge>
+                          ))
+                        )}
+                      </InlineStack>
+                    </BlockStack>
+                  </Box>
+
+                  <Box padding="300" borderWidth="025" borderColor="border" borderRadius="200">
+                    <BlockStack gap="300">
+                      <InlineStack align="space-between" blockAlign="center" wrap>
+                        <BlockStack gap="050">
+                          <Text as="h2" variant="headingMd">
+                            2. GARAN Commercial Durability Label
                           </Text>
-                          <Text as="p" variant="bodySm">
-                            2. Inside <strong>Product information</strong>, click <strong>Add block → Apps → VeriLabel EU Block</strong> and drag it near the Buy button or description.
-                          </Text>
-                          <Text as="p" variant="bodySm">
-                            3. Click <strong>Save</strong>. Uninstalling the app cleanly removes the block with zero leftover theme code.
-                          </Text>
-                          <Divider />
                           <Text as="p" variant="bodySm" tone="subdued">
-                            Tip for theme testing: In the Theme Editor block settings, toggle <strong>Force preview</strong> if you turned on EU-27 geo filtering.
+                            Only for free, whole-product producer guarantees exceeding 2 years.
                           </Text>
                         </BlockStack>
-                      </Card>
-                    </Layout.Section>
-                  </Layout>
+                        <Button
+                          size="slim"
+                          variant="primary"
+                          onClick={addGaranItem}
+                          disabled={cfg.warranty.garanItems.length >= MAX_GARAN}
+                        >
+                          + Add GARAN rule
+                        </Button>
+                      </InlineStack>
+
+                      <InlineGrid columns={{ xs: 1, sm: 3 }} gap="200">
+                        <Box paddingBlockStart="600">
+                          <Checkbox
+                            label="Enable GARAN display"
+                            checked={cfg.warranty.garanEnabled}
+                            onChange={(v) => updateWarranty({ garanEnabled: v })}
+                          />
+                        </Box>
+                        <Select
+                          label="Online display mode"
+                          options={[
+                            { label: "Nested expandable", value: "nested" },
+                            { label: "Always show full inline", value: "full" },
+                          ]}
+                          value={cfg.warranty.garanDisplayMode}
+                          onChange={(v) => updateWarranty({ garanDisplayMode: v })}
+                        />
+                        <TextField
+                          label="GARAN link text"
+                          value={cfg.warranty.garanLinkText}
+                          onChange={(v) => updateWarranty({ garanLinkText: v })}
+                          autoComplete="off"
+                        />
+                      </InlineGrid>
+
+                      {cfg.warranty.garanItems.length === 0 ? (
+                        <Box padding="300" background="bg-surface-secondary" borderRadius="200">
+                          <Text as="p" variant="bodySm" tone="subdued">
+                            No GARAN labels configured yet.
+                          </Text>
+                        </Box>
+                      ) : (
+                        cfg.warranty.garanItems.map((gi) => {
+                          const durCheck = checkGaranDuration(gi.years);
+                          return (
+                            <Box
+                              key={gi.id}
+                              padding="300"
+                              background="bg-surface-secondary"
+                              borderRadius="200"
+                            >
+                              <BlockStack gap="200">
+                                <InlineStack align="space-between" blockAlign="center" wrap>
+                                  <InlineStack gap="150" blockAlign="center">
+                                    <Badge
+                                      tone={
+                                        durCheck.valid && gi.eligibilityConfirmed
+                                          ? "success"
+                                          : "attention"
+                                      }
+                                    >
+                                      {durCheck.valid ? `${gi.years} Years` : "Check duration"}
+                                    </Badge>
+                                    <Text as="span" variant="headingSm">
+                                      {gi.brand || "Untitled"} {gi.model ? `· ${gi.model}` : ""}
+                                    </Text>
+                                  </InlineStack>
+                                  <InlineStack gap="200" blockAlign="center">
+                                    <Checkbox
+                                      label="Enabled"
+                                      checked={gi.enabled}
+                                      onChange={(v) => updateGaranItem(gi.id, { enabled: v })}
+                                    />
+                                    <Button
+                                      size="slim"
+                                      variant="plain"
+                                      tone="critical"
+                                      onClick={() =>
+                                        updateWarranty({
+                                          garanItems: cfg.warranty.garanItems.filter(
+                                            (x) => x.id !== gi.id
+                                          ),
+                                        })
+                                      }
+                                    >
+                                      Delete
+                                    </Button>
+                                  </InlineStack>
+                                </InlineStack>
+
+                                <InlineGrid columns={{ xs: 1, sm: 3 }} gap="200">
+                                  <Select
+                                    label="Applies to"
+                                    options={MATCH_TYPE_OPTIONS}
+                                    value={gi.matchType}
+                                    onChange={(v) =>
+                                      updateGaranItem(gi.id, {
+                                        matchType: v,
+                                        matchValue: v === "default" ? "" : gi.matchValue,
+                                      })
+                                    }
+                                  />
+                                  {gi.matchType !== "default" ? (
+                                    <TextField
+                                      label="Match value"
+                                      value={gi.matchValue}
+                                      onChange={(v) => updateGaranItem(gi.id, { matchValue: v })}
+                                      autoComplete="off"
+                                    />
+                                  ) : (
+                                    <Box paddingBlockStart="600">
+                                      <Text as="span" variant="bodySm" tone="subdued">
+                                        All products
+                                      </Text>
+                                    </Box>
+                                  )}
+                                  <TextField
+                                    label="Duration (years)"
+                                    placeholder="3, 5, or 2,5"
+                                    value={gi.years}
+                                    error={!durCheck.valid ? durCheck.reason : undefined}
+                                    onChange={(v) =>
+                                      updateGaranItem(gi.id, { years: normalizeGaranDuration(v) })
+                                    }
+                                    autoComplete="off"
+                                  />
+                                </InlineGrid>
+
+                                <InlineGrid columns={{ xs: 1, sm: 3 }} gap="200">
+                                  <TextField
+                                    label="Brand / trademark"
+                                    value={gi.brand}
+                                    onChange={(v) => updateGaranItem(gi.id, { brand: v })}
+                                    autoComplete="off"
+                                  />
+                                  <TextField
+                                    label="Model identifier"
+                                    value={gi.model}
+                                    onChange={(v) => updateGaranItem(gi.id, { model: v })}
+                                    autoComplete="off"
+                                  />
+                                  <TextField
+                                    label="Official GARAN image URL"
+                                    value={gi.officialLabelUrl}
+                                    onChange={(v) =>
+                                      updateGaranItem(gi.id, { officialLabelUrl: v })
+                                    }
+                                    autoComplete="off"
+                                  />
+                                </InlineGrid>
+
+                                <Checkbox
+                                  label="I confirm this guarantee is free of charge, covers the entire product, and exceeds 2 years."
+                                  checked={gi.eligibilityConfirmed}
+                                  onChange={(v) =>
+                                    updateGaranItem(gi.id, { eligibilityConfirmed: v })
+                                  }
+                                />
+                              </BlockStack>
+                            </Box>
+                          );
+                        })
+                      )}
+                    </BlockStack>
+                  </Box>
                 </BlockStack>
               )}
-            </Box>
-          </Tabs>
-        </Card>
-      </BlockStack>
-    </Page>
-  );
-}
+
+              {/* ================= TAB 3: DISPLAY, LIVE PREVIEW & BACKUP ================= */}
+              {tab === 3 && (
+                <Layout>
+                  <Layout.Section>
+                    <BlockStack gap="400">
+                      <Text as="h2" variant="headingMd">Storefront Display Settings</Text>
+                      <InlineGrid columns={{ xs: 1, sm: 2 }} gap="300">
+                        <Select
+                          label="Layout style"
+                          options={[
+                            { label: "Collapsible accordion (cleanest)", value: "accordion" },
+                            { label: "Always-open bordered card", value: "card" },
+                            { label: "Compact inline strip", value: "compact" },
+                          ]}
+                          value={cfg.display.layoutStyle}
+                          onChange={(v) => updateDisplay({ layoutStyle: v })}
+                        />
+                        <Select
+                          label="Corner radius"
+                          options={[
+                            { label: "Sharp (0px)", value: "0" },
+                            { label: "Subtle (4px)", value: "4" },
+                            { label: "Modern (10px)", value: "10" },
