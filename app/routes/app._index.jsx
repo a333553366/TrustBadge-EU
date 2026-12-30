@@ -1805,3 +1805,131 @@ export default function EuComplianceConsole() {
                             { label: "Sharp (0px)", value: "0" },
                             { label: "Subtle (4px)", value: "4" },
                             { label: "Modern (10px)", value: "10" },
+                            { label: "Rounded (16px)", value: "16" },
+                          ]}
+                          value={String(cfg.display.borderRadius)}
+                          onChange={(v) => updateDisplay({ borderRadius: parseInt(v, 10) })}
+                        />
+                      </InlineGrid>
+
+                      <Checkbox
+                        label="Restrict display to EU-27 storefronts only"
+                        helpText="Keep unchecked during testing/review so visitors outside the EU can inspect the block."
+                        checked={cfg.display.euOnly}
+                        onChange={(v) => updateDisplay({ euOnly: v })}
+                      />
+
+                      <InlineGrid columns={{ xs: 1, sm: 3 }} gap="300">
+                        <ColorField
+                          label="Background"
+                          value={cfg.display.bgColor}
+                          onChange={(v) => updateDisplay({ bgColor: v })}
+                        />
+                        <ColorField
+                          label="Text"
+                          value={cfg.display.textColor}
+                          onChange={(v) => updateDisplay({ textColor: v })}
+                        />
+                        <ColorField
+                          label="Muted text"
+                          value={cfg.display.mutedColor}
+                          onChange={(v) => updateDisplay({ mutedColor: v })}
+                        />
+                        <ColorField
+                          label="Border"
+                          value={cfg.display.borderColor}
+                          onChange={(v) => updateDisplay({ borderColor: v })}
+                        />
+                        <ColorField
+                          label="Accent"
+                          value={cfg.display.accentColor}
+                          onChange={(v) => updateDisplay({ accentColor: v })}
+                        />
+                      </InlineGrid>
+
+                      <Divider />
+
+                      <InlineStack align="space-between" blockAlign="center" wrap>
+                        <Text as="h2" variant="headingMd">JSON Backup &amp; Restore</Text>
+                        <Button
+                          size="slim"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(JSON.stringify(cfg, null, 2));
+                              setBackupMsg({ tone: "success", text: "JSON backup copied." });
+                            } catch {
+                              setImportText(JSON.stringify(cfg, null, 2));
+                              setBackupMsg({
+                                tone: "warning",
+                                text: "Copy manually from the box below.",
+                              });
+                            }
+                          }}
+                        >
+                          Copy JSON backup
+                        </Button>
+                      </InlineStack>
+                      {backupMsg && (
+                        <Banner tone={backupMsg.tone} onDismiss={() => setBackupMsg(null)}>
+                          {backupMsg.text}
+                        </Banner>
+                      )}
+                      <TextField
+                        label="Paste backup JSON"
+                        multiline={3}
+                        monospaced
+                        value={importText}
+                        onChange={setImportText}
+                        autoComplete="off"
+                      />
+                      <InlineStack>
+                        <Button
+                          disabled={!importText.trim()}
+                          onClick={() => {
+                            try {
+                              setCfg(sanitizeConfig(JSON.parse(importText)));
+                              setBackupMsg({
+                                tone: "success",
+                                text: "Imported! Click Save & Publish to apply.",
+                              });
+                            } catch {
+                              setBackupMsg({ tone: "critical", text: "Invalid JSON format." });
+                            }
+                          }}
+                        >
+                          Validate &amp; Load
+                        </Button>
+                      </InlineStack>
+                    </BlockStack>
+                  </Layout.Section>
+
+                  <Layout.Section variant="oneThird">
+                    <BlockStack gap="300">
+                      <Card>
+                        <BlockStack gap="200">
+                          <Text as="h2" variant="headingMd">Live Storefront Preview</Text>
+                          <StorefrontLivePreview cfg={cfg} />
+                        </BlockStack>
+                      </Card>
+                      <Card>
+                        <BlockStack gap="150">
+                          <Text as="h2" variant="headingMd">Theme Setup</Text>
+                          <Text as="p" variant="bodySm">
+                            1. Open <strong>Online Store → Themes → Customize</strong> on a Product template.
+                          </Text>
+                          <Text as="p" variant="bodySm">
+                            2. Click <strong>Add block → Apps → VeriLabel EU Block</strong> and save.
+                          </Text>
+                        </BlockStack>
+                      </Card>
+                    </BlockStack>
+                  </Layout.Section>
+                </Layout>
+              )}
+            </Box>
+          </Tabs>
+        </Card>
+      </BlockStack>
+    </Page>
+  );
+}
